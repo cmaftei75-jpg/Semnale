@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Semnale</title>
+<style>
+:root{--bg:#0e1116;--card:#171b22;--line:#262c36;--ink:#eef1f5;--mute:#8b94a3;--up:#00c26f;--dn:#ff3b30;--acc:#ffb400}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Figtree,system-ui,sans-serif;padding:12px;max-width:560px;margin-inline:auto}
+h1{font-size:22px;margin:0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:10px}
+select,input{background:#0b0e13;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font:16px Figtree,sans-serif}
+.tf{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:10px}
+.tf button{background:#0b0e13;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 0;font:600 14px Figtree,sans-serif}
+.tf button.on{background:var(--up);color:#00170c;border-color:var(--up)}
+#sig{text-align:center;padding:18px 12px;border-radius:14px;margin-top:10px;background:#20252e}
+#sig.up{background:linear-gradient(160deg,#00502e,#00c26f33)}
+#sig.dn{background:linear-gradient(160deg,#5a0f0b,#ff3b3033)}
+#dir{font-size:38px;font-weight:800;letter-spacing:.5px}
+#sub{color:#c9d0da}
+.bar{height:8px;background:#0b0e13;border-radius:6px;overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;background:var(--acc);width:0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.t{background:#0b0e13;border-radius:10px;padding:8px 10px}
+.t b{display:block;font-size:15px}.t span{color:var(--mute);font-size:13px}
+.big{font-size:30px;font-weight:800}
+.u{color:var(--up)}.d{color:var(--dn)}.m{color:var(--mute)}
+.pairs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:10px}
+.pairs button{background:#0b0e13;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 0;font:600 12px Figtree,sans-serif}
+.pairs button.on{background:var(--acc);color:#1a1200;border-color:var(--acc)}
+.go{width:100%;margin-top:10px;background:var(--up);color:#00170c;border:0;border-radius:12px;padding:14px;font:800 16px Figtree,sans-serif}
+canvas{width:100%;height:160px;display:block}
+#log div{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:6px 0;font-size:13px}
+#err{color:var(--acc);font-size:13px}
+small{color:var(--mute)}
+</style>
+</head>
+<body>
+<div class="row" style="justify-content:space-between">
+  <h1>Semnale</h1>
+  <span id="price" class="big">—</span>
+</div>
+<div class="row" style="margin-top:8px">
+  <label class="row m" style="gap:6px">Plată %<input id="pay" type="number" value="92" min="1" max="100" style="width:76px"></label>
+</div>
+<div class="pairs" id="pair"></div>
+<div class="tf" id="tfs"></div>
+<button id="bubble" class="go">Pornește bula peste Pocket Option</button>
+<div id="err"></div>
+
+<div id="sig">
+  <div id="dir">Se încarcă…</div>
+  <div id="sub">Iau prețurile</div>
+  <div class="bar"><i id="force"></i></div>
+</div>
+
+<div class="card"><canvas id="ch"></canvas></div>
+
+<div class="card">
+  <div class="grid" id="ind"></div>
+</div>
+
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <b>Scor real</b><small>numărat automat, fără reset</small>
+  </div>
+  <div class="row" style="gap:18px;margin-top:6px">
+    <span class="big"><span class="u" id="w">0</span> : <span class="d" id="l">0</span></span>
+    <span><b id="rate">—</b><br><small id="need"></small></span>
+  </div>
+  <div id="verdict" style="margin-top:8px"></div>
+  <div id="log" style="margin-top:8px"></div>
+</div>
+
+<p><small>Prețuri reale de pe Binance. Fiecare semnal e verificat singur la expirare cu prețul real. Pe Pocket Option, perechile OTC au prețuri proprii ale platformei, deci semnalele de aici se potrivesc doar cu perechile crypto normale, nu cu OTC.</small></p>
+
+<script>
+{
+const PAIRS=['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT','XRPUSDT','DOGEUSDT','LTCUSDT','ADAUSDT','AVAXUSDT','LINKUSDT','TRXUSDT','DOTUSDT'];
+const TFS=[['S5',5],['S15',15],['S30',30],['M1',60],['M5',300],['M15',900]];
+const HOSTS=['https://data-api.binance.vision','https://api.binance.com'];
+const $=id=>document.getElementById(id);
+let pair='BTCUSDT',tf=5,candles=[],sec=[],h1=[],open=null,price=0,timer=null,gen=0;
+let store={};try{store=JSON.parse(localStorage.getItem('semnale')||'{}')}catch(e){}
+store.trades=store.trades||[];
+const save=()=>{try{localStorage.setItem('semnale',JSON.stringify(store))}catch(e){}};
+
+$('pair').innerHTML=PAIRS.map(p=>`<button data-p="${p}">${p.replace('USDT','')}</button>`).join('');
+$('tfs').innerHTML=TFS.map(([n,s])=>`<button data-s="${s}">${n}</button>`).join('');
+
+async function api(path){
+  let last;
+  for(const h of HOSTS){
+    try{const r=await fetch(h+path);if(r.ok)return r.json();last=r.status}catch(e){last=e.message}
+  }
+  throw new Error('Nu pot lua prețurile ('+last+'). Verifică internetul.');
+}
+const kl=(sym,int,lim,end)=>api(`/api/v3/klines?symbol=${sym}&interval=${int}&limit=${lim}`+(end?`&endTime=${end}`:''));
+const toC=k=>({t:+k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4]});
+
+function ema(a,n){if(a.length<n)return null;const k=2/(n+1);let e=a.slice(0,n).reduce((x,y)=>x+y,0)/n;for(let i=n;i<a.length;i++)e=a[i]*k+e*(1-k);return e}
+function rsi(a,n=14){if(a.length<=n)return null;let g=0,l=0;for(let i=a.length-n;i<a.length;i++){const d=a[i]-a[i-1];d>0?g+=d:l-=d}if(l===0)return 100;return 100-100/(1+g/l)}
+
+function aggregate(){ // 1s -> candles of tf seconds
+  const out=[];const ms=tf*1000;
+  for(const c of sec){const b=Math.floor(c.t/ms)*ms;const o=out[out.length-1];
+    if(!o||o.t!==b)out.push({t:b,o:c.o,h:c.h,l:c.l,c:c.c});else{o.h=Math.max(o.h,c.h);o.l=Math.min(o.l,c.l);o.c=c.c}}
+  candles=out.slice(-200);
+}
+
+async function load(){
+  const my=++gen;clearInterval(timer);candles=[];sec=[];
+  $('dir').textContent='Se încarcă…';$('sub').textContent=pair;$('sig').className='';$('err').textContent='';
+  try{
+    h1=(await kl(pair,'1h',120)).map(toC);
+    if(tf<60){
+      let need=Math.min(tf*70,3000),end=0,all=[];
+      while(all.length<need){const p=(await kl(pair,'1s',1000,end||undefined)).map(toC);if(!p.length)break;all=p.concat(all);end=p[0].t-1}
+      if(my!==gen)return;sec=all.slice(-3000);aggregate();
+    }else{
+      const int={60:'1m',300:'5m',900:'15m'}[tf];
+      candles=(await kl(pair,int,200)).map(toC);
+    }
+    if(my!==gen)return;
+    price=candles[candles.length-1].c;tick();
+    timer=setInterval(()=>poll(my),tf<60?1000:3000);
+  }catch(e){$('err').textContent=e.message;$('dir').textContent='Fără date';send('Fără date · verifică netul','wait')}
+}
+
+async function poll(my){
+  try{
+    if(tf<60){
+      const p=(await kl(pair,'1s',5)).map(toC);if(my!==gen)return;
+      for(const c of p){const i=sec.findIndex(x=>x.t===c.t);i<0?sec.push(c):sec[i]=c}
+      sec=sec.slice(-3000);aggregate();
+    }else{
+      const int={60:'1m',300:'5m',900:'15m'}[tf];
+      const p=(await kl(pair,int,2)).map(toC);if(my!==gen)return;
+      for(const c of p){const i=candles.findIndex(x=>x.t===c.t);i<0?candles.push(c):candles[i]=c}
+      candles=candles.slice(-200);
+    }
+    if(Date.now()%60000<3500&&my===gen)kl(pair,'1h',120).then(r=>{if(my===gen)h1=r.map(toC)}).catch(()=>{});
+    price=candles[candles.length-1].c;$('err').textContent='';tick();
+  }catch(e){$('err').textContent=e.message}
+}
+
+function analyse(){
+  const cl=candles.map(c=>c.c),hc=h1.map(c=>c.c);
+  const e50h=ema(hc,50),trend=e50h?Math.sign(hc[hc.length-1]-e50h):0;
+  const ef=ema(cl,20),es=ema(cl,50),cross=ef&&es?Math.sign(ef-es):0;
+  const r=rsi(cl);
+  const back=cl[cl.length-6],mom=back?(cl[cl.length-1]-back)/back*100:0;
+  const rs=r==null?0:r>75?-1:r<25?1:(r-50)/25;
+  const ms=Math.max(-1,Math.min(1,mom/0.05));
+  const score=0.3*trend+0.3*cross+0.2*rs+0.2*ms;
+  const last=candles[candles.length-1],move1=last?Math.abs(last.c-last.o):0;
+  return{trend,cross,r,mom,score,ef,es,move1};
+}
+
+function fmt(p){return p>=100?p.toFixed(2):p>=1?p.toFixed(4):p.toFixed(6)}
+
+function tick(){
+  if(!candles.length)return;
+  const a=analyse();$('price').textContent=fmt(price);
+  const now=Date.now();
+  if(open&&now>=open.exp){
+    const res=price===open.in?'egal':((price>open.in)===(open.dir==='up')?'win':'loss');
+    store.trades.unshift({p:open.pair,tf:open.tfn,dir:open.dir,in:open.in,out:price,res,t:open.t});
+    store.trades=store.trades.slice(0,2000);save();open=null;
+  }
+  const s=Math.abs(a.score),dir=a.score>0?'up':'dn';
+  const tfn=TFS.find(x=>x[1]===tf)[0];
+  if(!open&&s>=0.3){open={pair,tfn,dir,in:price,exp:now+tf*1000,t:now,score:s}}
+  if(open){
+    const left=Math.max(0,Math.ceil((open.exp-now)/1000));
+    $('sig').className=open.dir;
+    $('dir').textContent=open.dir==='up'?'CUMPĂRĂ':'VINDE';
+    $('sub').textContent=`${open.pair} · ${open.tfn} · intrare ${fmt(open.in)} · se verifică în ${left}s · forță ${open.score>=0.6?'puternic':'mediu'}`;
+    $('force').style.width=Math.round(open.score*100)+'%';
+    send(`${open.pair.replace('USDT','')} ${open.tfn} ${open.dir==='up'?'▲ CUMPĂRĂ':'▼ VINDE'} ${left}s`,open.dir);
+  }else{
+    send(`${pair.replace('USDT','')} ${tfn} · AȘTEAPTĂ`,'wait');
+    $('sig').className='';$('dir').textContent='AȘTEAPTĂ';$('sub').textContent='Indicatorii nu sunt de acord. Nu intra.';$('force').style.width=Math.round(s*100)+'%';
+  }
+  const arrow=v=>v>0?'<b class="u">în sus ↑</b>':v<0?'<b class="d">în jos ↓</b>':'<b class="m">—</b>';
+  $('ind').innerHTML=[
+    ['Trend · 1h',arrow(a.trend)],
+    ['EMA 20/50',arrow(a.cross)],
+    ['RSI 14',`<b>${a.r==null?'—':a.r.toFixed(0)}</b>`],
+    ['Momentum (5 lumânări)',`<b class="${a.mom>0?'u':a.mom<0?'d':'m'}">${a.mom.toFixed(3)}%</b>`],
+    ['Ultima lumânare',`<b>${fmt(a.move1)}</b>`],
+    ['Scor combinat',`<b class="${a.score>0?'u':'d'}">${(a.score*100).toFixed(0)}</b>`]
+  ].map(([n,v])=>`<div class="t"><span>${n}</span>${v}</div>`).join('');
+  stats();draw(a);
+}
+
+function stats(){
+  const tr=store.trades.filter(t=>t.res!=='egal');
+  const w=tr.filter(t=>t.res==='win').length,l=tr.length-w;
+  const pay=Math.max(1,+$('pay').value||92)/100,be=1/(1+pay)*100;
+  $('w').textContent=w;$('l').textContent=l;
+  const rate=tr.length?w/tr.length*100:0;
+  $('rate').textContent=tr.length?rate.toFixed(1)+'% câștigate':'Încă nimic';
+  $('need').textContent=`Ca să fii pe plus îți trebuie peste ${be.toFixed(1)}%`;
+  let v;
+  if(tr.length<100)v=`<small>Mai trebuie ${100-tr.length} semnale până la un rezultat de încredere. Până atunci, doar pe cont demo.</small>`;
+  else if(rate>be+3)v=`<b class="u">Peste pragul de profit după ${tr.length} semnale.</b> <small>Mai testează pe demo până la 300 ca să fii sigur.</small>`;
+  else v=`<b class="d">Sub pragul de profit după ${tr.length} semnale.</b> <small>Pe bani reali ai fi pe minus.</small>`;
+  $('verdict').innerHTML=v;
+  $('log').innerHTML=store.trades.slice(0,15).map(t=>`<div><span>${new Date(t.t).toLocaleTimeString('ro-RO')} ${t.p} ${t.tf} ${t.dir==='up'?'↑':'↓'}</span><b class="${t.res==='win'?'u':t.res==='loss'?'d':'m'}">${t.res==='win'?'câștig':t.res==='loss'?'pierdere':'egal'}</b></div>`).join('');
+}
+
+function draw(a){
+  const cv=$('ch'),W=cv.clientWidth,H=160,dpr=devicePixelRatio||1;
+  cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
+  const cs=candles.slice(-60);if(!cs.length)return;
+  const hi=Math.max(...cs.map(c=>c.h)),lo=Math.min(...cs.map(c=>c.l)),y=v=>H-6-(v-lo)/((hi-lo)||1)*(H-12);
+  const bw=W/cs.length;
+  cs.forEach((c,i)=>{const x=i*bw+bw/2,col=c.c>=c.o?'#00c26f':'#ff3b30';g.strokeStyle=col;g.fillStyle=col;
+    g.beginPath();g.moveTo(x,y(c.h));g.lineTo(x,y(c.l));g.stroke();
+    const t=y(Math.max(c.o,c.c)),b=y(Math.min(c.o,c.c));g.fillRect(x-bw*0.35,t,bw*0.7,Math.max(1,b-t))});
+  if(open){g.strokeStyle='#ffb400';g.setLineDash([4,4]);g.beginPath();g.moveTo(0,y(open.in));g.lineTo(W,y(open.in));g.stroke();g.setLineDash([])}
+}
+
+$('pair').onclick=e=>{const b=e.target.closest('button');if(!b)return;pair=b.dataset.p;open=null;
+  document.querySelectorAll('.pairs button').forEach(x=>x.classList.toggle('on',x===b));load()};
+document.querySelector('.pairs button').classList.add('on');
+const AND=window.Android;
+if(!AND||AND.isBubble())$('bubble').style.display='none';
+$('bubble').onclick=()=>{try{AND.startBubble()}catch(e){}};
+function send(t,k){try{AND&&AND.onSignal(t,k)}catch(e){}}
+$('tfs').onclick=e=>{const b=e.target.closest('button');if(!b)return;tf=+b.dataset.s;open=null;
+  document.querySelectorAll('.tf button').forEach(x=>x.classList.toggle('on',x===b));load()};
+$('pay').oninput=stats;
+document.querySelector('.tf button').classList.add('on');
+stats();load();
+}
+</script>
+</body>
+</html>
